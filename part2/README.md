@@ -1,21 +1,27 @@
-# صف نوبت آزمایشگاه
+# Lab queue
 
-از همین پوشه اجرا کنید. در فایل محلی `.env`، مقدار `APP_PORT=8000` بگذارید.
+Run file tests on Linux from this directory.
 
 ```sh
 python -m pip install -r requirements-dev.txt
 pytest
+```
+
+Set `APP_PORT=8000` in a local `.env`, then run:
+
+```sh
 docker compose up -d --build --scale app=3
 python tools/concurrent_join.py --url http://localhost:8000 --drain
 ```
 
-تست‌های فایل‌محور را در Linux اجرا کنید. برای اجرای مستقیم تک‌نسخه‌ای از `docker compose -f compose.yaml -f compose.single.yaml up -d --build` استفاده کنید. برای Postman، مجموعهٔ پوشهٔ postman را وارد کنید و baseUrl را مطابق APP_PORT تنظیم کنید.
+Single replica with a direct port: `docker compose -f compose.yaml -f compose.single.yaml up -d --build`.
+Import the collection in `postman/` and set its `baseUrl` to the published port.
 
-نسخهٔ Redis را با نام پروژه و پورت متفاوت بالا بیاورید. تنظیمات نمونه در .env.example است.
+For Redis and Prometheus, use a separate project and an empty test queue:
 
 ```sh
 APP_PORT=8010 docker compose -p hw2-redis -f compose.yaml -f compose.redis.yaml up -d --build --scale app=3
-python tools/concurrent_join.py --url http://localhost:8010 --drain
+python tools/redis_experiment.py
 ```
 
-Prometheus روی localhost:9090 است. گزینهٔ redis فقط در Compose دوم فعال می‌شود. برای تکرار آزمایش قبل از قفل، commit اولیهٔ بخش دوم را در پوشهٔ جدا باز کنید و با volume آزمایشی خالی اجرا کنید.
+Prometheus uses `localhost:9090`. The experiment intentionally stops and recreates that project's Redis container.

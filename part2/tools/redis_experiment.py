@@ -1,14 +1,19 @@
+import argparse
 import json
+import os
 import statistics
 import subprocess
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 BASE = "http://localhost:8010"
+PROMETHEUS = "http://localhost:9090"
+PART2 = Path(__file__).resolve().parents[1]
 
 
 def call(route, name=None):
@@ -37,17 +42,36 @@ def docker(*args):
 
 
 def prom(path):
-    with urlopen("http://localhost:9090/api/v1/" + path) as r:
+    with urlopen(PROMETHEUS + "/api/v1/" + path, timeout=10) as r:
         return json.load(r)["data"]
 
 
 if __name__ == "__main__":
-    print(docker("ps", "--filter", "label=com.docker.compose.project=hw2-redis"), flush=True)
+    parser = argparse.ArgumentParser(description="Test a dedicated Redis Compose stack with an empty queue")
+    parser.add_argument("--app-port", type=int, default=8010)
+    parser.add_argument("--prometheus-port", type=int, default=9090)
+    parser.add_argument("--project", default="hw2-redis")
+    parser.add_argument("--seconds", type=int, default=125)
+    args = parser.parse_args()
+    if args.seconds < 1:
+        parser.error("--seconds must be positive")
+    BASE = f"http://localhost:{args.app_port}"
+    PROMETHEUS = f"http://localhost:{args.prometheus_port}"
+    os.environ["APP_PORT"] = str(args.app_port)
+    os.environ["PROMETHEUS_PORT"] = str(args.prometheus_port)
+    compose = ("compose", "-p", args.project, "--project-directory", str(PART2),
+               "-f", str(PART2 / "compose.yaml"), "-f", str(PART2 / "compose.redis.yaml"))
+    print(docker(*compose, "ps"), flush=True)
+    targets = prom("targets")["activeTargets"]
+    assert sum(t["labels"]["job"] == "app" and t["health"] == "up" for t in targets) == 3
+    queue = prom("query?" + urlencode({"query": "max(queue_length)"}))["result"]
+    assert queue and float(queue[0]["value"][1]) == 0, "Start with an empty lab queue"
+
     assert call("/join", " ")[:2] == (400, "invalid name")
     samples = []
     start = time.monotonic()
     rounds = 0
-    while time.monotonic() - start < 125:
+    while time.monotonic() - start < args.seconds:
         samples.extend(batch())
         assert call("/join", " ")[0] == 400
         rounds += 1
@@ -62,23 +86,18 @@ if __name__ == "__main__":
         "queue": 'max(queue_length)',
         "db_latency": 'sum(rate(queue_db_operation_seconds_sum[1m]))/sum(rate(queue_db_operation_seconds_count[1m]))',
     }
-    from pathlib import Path
-    Path("work/queries.json").write_text(json.dumps(queries))
     for label, query in queries.items():
         print(label, prom("query?" + urlencode({"query": query})), flush=True)
     assert call("/join", "persist-redis")[:2] == (200, "1")
-    docker("stop", "hw2-redis-db-1")
+    docker(*compose, "stop", "db")
     try:
         print("DB stopped:", call("/join", "must-fail"), flush=True)
         assert call("/next")[:2] == (503, "database unavailable")
         time.sleep(12)
         print("During outage:", prom("query?" + urlencode({"query": "redis_up or queue_db_up"})), flush=True)
     finally:
-        docker("rm", "hw2-redis-db-1")
-        import os
-        os.environ["APP_PORT"] = "8010"
-        docker("compose", "-p", "hw2-redis", "--project-directory", "code/part2", "-f",
-               "code/part2/compose.yaml", "-f", "code/part2/compose.redis.yaml", "up", "-d", "db")
+        docker(*compose, "rm", "-f", "db")
+        docker(*compose, "up", "-d", "db")
     for _ in range(30):
         result = call("/next")
         if result[0] == 200:
