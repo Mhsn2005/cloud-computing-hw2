@@ -1,11 +1,16 @@
+import fcntl
+import os
 from pathlib import Path
-from time import sleep
+from tempfile import NamedTemporaryFile
 
 
 def clean_name(name):
-    if not isinstance(name, str) or len(name.strip()) not in range(1, 41) or len(("x" + name + "x").splitlines()) != 1:
+    if not isinstance(name, str):
         raise ValueError("invalid name")
-    return name.strip()
+    cleaned = name.strip()
+    if not 1 <= len(cleaned) <= 40 or len(("x" + name + "x").splitlines()) != 1:
+        raise ValueError("invalid name")
+    return cleaned
 
 
 def read_queue(path):
@@ -18,18 +23,27 @@ def read_queue(path):
 def join(path, name):
     name = clean_name(name)
     path = Path(path)
-    names = read_queue(path)
-    sleep(0.025)
-    names.append(name)
-    path.write_text("\n".join(names) + "\n", encoding="utf-8")
-    return len(names)
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        names = read_queue(path)
+        with path.open("a", encoding="utf-8") as queue:
+            queue.write(name + "\n")
+        return len(names) + 1
 
 
 def take(path):
     path = Path(path)
-    names = read_queue(path)
-    if not names:
-        raise LookupError("empty")
-    name = names.pop(0)
-    path.write_text("".join(item + "\n" for item in names), encoding="utf-8")
-    return name
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        names = read_queue(path)
+        if not names:
+            raise LookupError("empty")
+        with NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as temp:
+            temp_path = Path(temp.name)
+            try:
+                with temp:
+                    temp.writelines(name + "\n" for name in names[1:])
+                os.replace(temp_path, path)
+            finally:
+                temp_path.unlink(missing_ok=True)
+        return names[0]
