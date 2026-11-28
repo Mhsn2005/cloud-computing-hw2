@@ -1,0 +1,33 @@
+name: Restore Pages
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published Git tag
+        required: true
+        type: string
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - env:
+          VERSION: ${{ inputs.tag }}
+        run: python scripts/render_site.py "$VERSION"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deployment
+        uses: actions/deploy-pages@v4
