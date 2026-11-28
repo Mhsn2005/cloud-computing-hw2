@@ -1,8 +1,8 @@
 import json
 import os
-from time import perf_counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import perf_counter
 
 from app import queue
 
